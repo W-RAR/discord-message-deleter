@@ -10,11 +10,7 @@ Deletes your own messages in the servers, channels and DMs you tick. One Python 
 
 You need Python 3.9 or newer.
 
-**Windows:** install Python from [python.org](https://www.python.org/downloads/), download `delete_messages.py`, then open a terminal in that folder:
-
-```
-py delete_messages.py
-```
+**Windows:** install Python from [python.org](https://www.python.org/downloads/), download `delete_messages.py` and double-click it.
 
 **Linux:** install Tkinter first (Arch: `sudo pacman -S tk`, Ubuntu/Debian: `sudo apt install python3-tk`), then:
 
