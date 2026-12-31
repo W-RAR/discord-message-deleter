@@ -31,6 +31,15 @@ def has_kind(message, types):
                for a in message.get("attachments", []))
 
 
+def time_left(seconds):
+    minutes = round(seconds / 60)
+    if minutes < 1:
+        return "less than a minute left"
+    if minutes < 60:
+        return f"about {minutes} min left"
+    return f"about {minutes // 60} h {minutes % 60} min left"
+
+
 class Discord:
     def __init__(self, token):
         self.token, self.stopping = token, threading.Event()
@@ -42,31 +51,31 @@ class Discord:
         if self.stopping.wait(max(0, seconds)):
             raise Stopped
 
-    def send(self, method, path):
+    def send(self, method, path, body=None):
         connection = getattr(self.local, "connection", None)
         if not connection:
             connection = self.local.connection = http.client.HTTPSConnection("discord.com", timeout=30)
         try:
-            connection.request(method, "/api/v9" + path, headers={
-                "Authorization": self.token, "User-Agent": "discord-delete/1.1"})
+            connection.request(method, "/api/v9" + path, body and json.dumps(body), {
+                "Authorization": self.token, "User-Agent": "discord-delete/1.2", "Content-Type": "application/json"})
             answer = connection.getresponse()
-            body = answer.read()
+            data = answer.read()
         except (OSError, http.client.HTTPException):
             connection.close()
             self.local.connection = None
             raise
         try:
-            return answer.status, answer.headers, json.loads(body or b"{}")
+            return answer.status, answer.headers, json.loads(data or b"{}")
         except ValueError:
             return answer.status, answer.headers, {}
 
-    def request(self, method, path, limit="other"):
+    def request(self, method, path, limit="other", body=None):
         """Send, wait out rate limits, and retry temporary errors."""
         failures = 0
         while failures < 6:
             self.wait(max(self.ready[limit], self.ready["all"]) - time.monotonic())
             try:
-                status, headers, data = self.send(method, path)
+                status, headers, data = self.send(method, path, body)
             except (OSError, http.client.HTTPException):
                 status, headers, data = 0, {}, {}
             if status == 429 and "retry_after" in data:
@@ -89,6 +98,13 @@ class Discord:
         status, data = self.request("GET", path, limit)
         if status != 200:
             raise RuntimeError(data.get("message") or f"Error {status}")
+        return data
+
+    def open_dm(self, person):
+        """The DM with a person, even if it was closed. Sends them nothing."""
+        status, data = self.request("POST", "/users/@me/channels", body={"recipient_id": person})
+        if status != 200:
+            raise RuntimeError(f"Discord didn't open that DM: {data.get('message') or f'error {status}'}.")
         return data
 
     def search(self, place, kind, before=None):
@@ -240,6 +256,12 @@ class App(tk.Tk):
         options = ttk.Frame(self, padding=(10, 0))
         ttk.Button(options, text="Tick all", command=lambda: self.tick_all(True)).pack(side="left")
         ttk.Button(options, text="Untick all", command=lambda: self.tick_all(False)).pack(side="left", padx=8)
+        missing = ttk.Frame(self, padding=(10, 10, 10, 0))
+        ttk.Label(missing, text="DM not listed? Their user ID").pack(side="left")
+        self.person = ttk.Entry(missing, width=21)
+        self.person.pack(side="left", padx=8)
+        self.add_button = ttk.Button(missing, text="Add", command=self.add_dm, state="disabled")
+        self.add_button.pack(side="left")
         choices = ttk.Frame(self, padding=(10, 10, 10, 0))
         ttk.Label(choices, text="Delete").pack(side="left")
         self.kind = ttk.Combobox(choices, values=list(KINDS), state="readonly", width=17)
@@ -253,6 +275,7 @@ class App(tk.Tk):
         self.status.pack(side="bottom", fill="x", pady=(0, 10))
         bottom.pack(side="bottom", fill="x")
         choices.pack(side="bottom", fill="x")
+        missing.pack(side="bottom", fill="x")
         options.pack(side="bottom", fill="x")
         middle.pack(fill="both", expand=True)
         self.delete_button = ttk.Button(bottom, text="Delete my messages", command=self.count, state="disabled")
@@ -295,6 +318,7 @@ class App(tk.Tk):
     def busy(self, on, can_stop=True):
         self.load_button.configure(state="disabled" if on else "normal")
         self.delete_button.configure(state="disabled" if on or not self.places else "normal")
+        self.add_button.configure(state="disabled" if on or not self.discord else "normal")
         self.stop_button.configure(state="normal" if on and can_stop else "disabled")
 
     def stop(self):
@@ -315,8 +339,7 @@ class App(tk.Tk):
             self.tree.delete(*self.tree.get_children())
             self.places, self.ticked = {}, set()
             for chat in chats:
-                people = ", ".join(p["username"] for p in chat.get("recipients", []))
-                self.add("", "DM: " + (chat.get("name") or people or "unknown"), (None, chat["id"]))
+                self.add_chat(chat)
             for server in servers:
                 row = self.add("", "Server: " + server["name"], (server["id"], None))
                 self.tree.insert(row, "end", text="Loading...")
@@ -325,8 +348,27 @@ class App(tk.Tk):
         self.status.configure(text="Loading.")
         self.work(job, done, can_stop=False)
 
-    def add(self, parent, text, place):
-        row = self.tree.insert(parent, "end", text=text)
+    def add_chat(self, chat, where="end"):
+        people = ", ".join(p["username"] for p in chat.get("recipients", []))
+        return self.add("", "DM: " + (chat.get("name") or people or "unknown"), (None, chat["id"]), where)
+
+    def add_dm(self):
+        person = self.person.get().strip()
+        if not (person.isascii() and person.isdigit()):
+            return self.status.configure(text="Paste their user ID, which is a long number.")
+
+        def done(chat):
+            row = next((r for r, place in self.places.items() if place == (None, chat["id"])), None) or self.add_chat(chat, 0)
+            self.tick(row, True)
+            self.tree.see(row)
+            self.person.delete(0, "end")
+            self.busy(False)
+            self.status.configure(text=f"Added and ticked {self.name(row)}.")
+        self.discord.stopping.clear()
+        self.work(lambda: self.discord.open_dm(person), done)
+
+    def add(self, parent, text, place, where="end"):
+        row = self.tree.insert(parent, where, text=text)
         self.places[row] = place
         self.tick(row, parent in self.ticked)
         return row
@@ -423,8 +465,11 @@ class App(tk.Tk):
         def report(deleted):
             with lock:
                 counts[deleted] += 1
-                speed = counts[True] / max(1, time.monotonic() - started) * 60
-                self.say(f"Deleted {counts[True]:,} of up to {total:,}. {speed:,.0f} a minute.")
+                handled, seconds = sum(counts.values()), max(1, time.monotonic() - started)
+                text = f"Deleted {counts[True]:,} of up to {total:,}. {counts[True] / seconds * 60:,.0f} a minute"
+                if handled >= 10:  # too early to tell before that
+                    text += ", " + time_left(max(0, total - handled) * seconds / handled)
+                self.say(text + ".")
 
         def job():
             return Deletion(self.discord, places, kind, most, report).problems

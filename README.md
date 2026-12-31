@@ -37,7 +37,7 @@ The program keeps it in memory, never saves it, and only sends it to discord.com
 2. Tick what you want. Ticking a server covers all its channels. The arrow opens it so you can tick single ones.
 3. Choose everything, or only messages with images, videos or files. The whole message goes, including its text.
 4. To delete only the newest ones in each ticked row, type a number.
-5. Press **Delete my messages**. It counts first and asks you to confirm.
+5. Press **Delete my messages**. It counts first and asks you to confirm, then shows the speed and roughly how long is left.
 
 Try it with the number set to 5 first.
 
@@ -45,5 +45,6 @@ Try it with the number set to 5 first.
 
 - Discord limits how fast you can delete, so thousands of messages take hours.
 - Call notices and messages in closed threads usually can't be deleted.
-- DMs you closed aren't listed. Reopen them in Discord first.
+- Only DMs that are open in your Discord are listed. For any other, like someone you blocked, paste their user ID next to **DM not listed?** and press **Add**. They aren't messaged.
+- To get a user ID, turn on **Developer Mode** in Discord's settings (under **Advanced**), then right-click the person and pick **Copy User ID**. Blocked people are listed in Discord's settings or under **Friends**.
 - Discord's search can miss messages. Run it again to catch the rest.
